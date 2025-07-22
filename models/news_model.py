@@ -1,0 +1,15 @@
+from pydantic import BaseModel, Field
+
+class NewsArticle(BaseModel):
+    """API가 반환할 개별 뉴스 기사의 데이터 구조"""
+    article_id: str = Field(..., alias="articleId", description="원본 기사 코드")
+    group_id: str = Field(..., alias="groupId", description="언론사 코드")
+    title: str = Field(..., description="기사 제목")
+    link_url: str = Field(..., alias="linkUrl", description="기사 링크 URL")
+    image_url: str = Field(..., alias="imageUrl", description="기사 이미지 URL")
+    service_time_for_more_api: str = Field(..., alias="serviceTimeForMoreApi", description="페이지네이션을 위한 'before' 파라미터 값")
+
+    class Config:
+        # 응답 시 snake_case(group_id)를 camelCase(groupId)로 변환해주는 설정 대신,
+        # 입력(alias)과 출력 모두를 유연하게 처리하기 위해 allow_population_by_field_name을 사용
+        populate_by_name = True
