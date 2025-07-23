@@ -91,7 +91,7 @@ select * from media_news;
 
 select n.id, n.title, m.point
 from media_news as n, media as m
-where n.m_id = m.id and n.id = 143;
+where n.m_id = m.id and n.id = 169;
 
 select * from headlines;
 
@@ -107,10 +107,10 @@ select n.id, n.m_id, m.point, n.title
 from media_news as n, media as m
 where n.m_id = m.id;
 
-select m.name as 언론사, title as 제목, url as 링크, image_url as 이미지
+select m.name as 언론사, title as 제목, url as 링크, image_url as 이미지, n.recent as 시간
 from media_news as n, media as m
 where m.id = n.m_id;
 
 select s.name, d.summary_conservative as "보수적 관점", d.summary_moderate as "중도 관점",  d.summary_progressive as "진보적 관점"
 from summary as s, summary_description as d
-where s.id = d.s_id and s.id = 1;
+where s.id = d.s_id and s.id = 2;

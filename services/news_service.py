@@ -515,19 +515,21 @@ async def get_ready_summaries() -> List[dict]:
 
 
 async def get_articles_for_summary(summary_id: int) -> List[dict]:
-    """하나의 주제 ID에 연결된 모든 기사의 상세 정보(URL, 언론사, 포인트)를 가져옵니다."""
+    """
+    하나의 주제 ID에 연결된 모든 기사의 상세 정보(제목, URL, 언론사, 포인트)를 가져옵니다.
+    """
     db_pool = get_db_pool()
+    # ### 수정된 부분 1: SELECT 절에 mn.title 추가 ###
     query = """
-            SELECT mn.url, m.name as media_name, m.point
-            FROM summary_topic st
-                     JOIN media_news mn ON st.n_id = mn.id
-                     JOIN media m ON mn.m_id = m.id
-            WHERE st.s_id = $1; \
-            """
+        SELECT mn.title, mn.url, m.name as media_name, m.point
+        FROM summary_topic st
+        JOIN media_news mn ON st.n_id = mn.id
+        JOIN media m ON mn.m_id = m.id
+        WHERE st.s_id = $1;
+    """
     async with db_pool.acquire() as conn:
         records = await conn.fetch(query, summary_id)
     return [dict(record) for record in records]
-
 
 async def get_perspectives_with_gemini(topic: str, articles_data: List[dict]) -> dict:
     """
@@ -537,30 +539,31 @@ async def get_perspectives_with_gemini(topic: str, articles_data: List[dict]) ->
     genai.configure(api_key=settings.gemini_api_key)
 
     prompt = f"""
-    당신은 대한민국 정치/사회 이슈에 대한 깊이 있는 통찰력을 가진 최고 수준의 언론 분석가입니다.
-    주어진 [대표 주제]와 그에 관련된 여러 언론사의 [관련 기사 데이터]를 종합적으로 분석해 주세요.
+        당신은 대한민국 정치/사회 이슈에 대한 깊이 있는 통찰력을 가진 최고 수준의 언론 분석가입니다.
+        주어진 [대표 주제]와 그에 관련된 여러 언론사의 [관련 기사 데이터]를 종합적으로 분석해 주세요.
 
-    [대표 주제]: {topic}
+        [대표 주제]: {topic}
 
-    [관련 기사 데이터]:
-    각 기사는 언론사, 정치성향 점수(point: 0(진보)~4(보수)), 기사 본문으로 구성되어 있습니다.
-    {json.dumps(articles_data, indent=2, ensure_ascii=False)}
+        [관련 기사 데이터]:
+        각 기사는 제목(title), 링크(url), 언론사(media_name), 정치성향 점수(point: 0(진보)~4(보수)), 기사 본문(content)으로 구성되어 있습니다.
+        {json.dumps(articles_data, indent=2, ensure_ascii=False)}
 
-    [임무]:
-    위 데이터를 기반으로 [대표 주제]에 대한 다음 세 가지 관점의 요약문을 각각 300자 내외로 생성해 주세요.
-    1.  **보수적 관점의 요약**: 'point'가 높은 언론사들의 논조를 중심으로 사안을 분석하고 요약합니다.
-    2.  **중도적 관점의 요약**: 양측의 주장을 객관적으로 전달하며 사실 관계를 중심으로 균형 잡힌 시각을 제시합니다.
-    3.  **진보적 관점의 요약**: 'point'가 낮은 언론사들의 논조를 중심으로 사안을 분석하고 요약합니다.
+        [임무]:
+        위 데이터를 기반으로 [대표 주제]에 대한 다음 세 가지 관점의 요약문을 각각 300 ~ 500자 내외로 생성해 주세요.
+        필요하다면, "(언론사명 인용)"과 같은 형식으로 기사 내에서 언급된 내용과 의견을 명시하여 신뢰도를 높일 수 있습니다.
+        혹시 인용한다면 마크다운을 이용해서 하이퍼링크로 언론사명에 기사 url을 연결해주세요.
+        1.  **보수적 관점의 요약**: 'point'가 높은 언론사들의 논조를 중심으로 사안을 분석하고 요약합니다.
+        2.  **중도적 관점의 요약**: 양측의 주장을 객관적으로 전달하며 사실 관계를 중심으로 균형 잡힌 시각을 제시합니다.
+        3.  **진보적 관점의 요약**: 'point'가 낮은 언론사들의 논조를 중심으로 사안을 분석하고 요약합니다.
 
-    [출력 형식]:
-    반드시 아래의 키를 가진 JSON 형식으로만 응답해야 합니다. 다른 설명은 절대 포함하지 마세요.
-    {{
-      "conservative_summary": "보수적 관점의 요약 내용...",
-      "moderate_summary": "중도적 관점의 요약 내용...",
-      "progressive_summary": "진보적 관점의 요약 내용..."
-    }}
-    """
-
+        [출력 형식]:
+        반드시 아래의 키를 가진 JSON 형식으로만 응답해야 합니다. 다른 설명은 절대 포함하지 마세요.
+        {{
+          "conservative_summary": "보수적 관점의 요약 내용...",
+          "moderate_summary": "중도적 관점의 요약 내용...",
+          "progressive_summary": "진보적 관점의 요약 내용..."
+        }}
+        """
     model = genai.GenerativeModel('gemini-2.5-flash')
     try:
         response = await model.generate_content_async(prompt)
@@ -605,53 +608,47 @@ async def save_perspectives_and_update_status(summary_id: int, perspectives: dic
             )
             await conn.execute(update_query, summary_id)
 
-# --- 이 전체 로직을 총괄하는 메인 함수 ---
+
 async def process_synthesis_tasks():
     """다각적 요약 생성 작업을 총괄하는 메인 서비스 함수."""
-    # 1. 처리해야 할 주제 가져오기
     ready_summaries = await get_ready_summaries()
     if not ready_summaries:
         print("💡 처리할 'READY' 상태의 요약 주제가 없습니다.")
         return {"message": "처리할 'READY' 상태의 요약 주제가 없습니다.", "processed_count": 0}
 
     processed_count = 0
-    # 2. 각 주제별로 순회하며 작업 수행
     for summary in ready_summaries:
         summary_id = summary['id']
         topic_name = summary['name']
         print(f"▶️ 주제 '{topic_name}' (ID: {summary_id}) 다각적 요약 생성 시작...")
 
         try:
-            # 3. 주제에 연결된 기사 정보 가져오기
             articles_meta = await get_articles_for_summary(summary_id)
             if not articles_meta:
                 print(f"⚠️ ID {summary_id}에 연결된 기사가 없어 건너뜁니다.")
                 continue
 
-            # 4. 모든 기사 본문 동시 스크레이핑 (성능 향상)
             scrape_tasks = [scrape_article_content(article['url']) for article in articles_meta]
             article_contents = await asyncio.gather(*scrape_tasks)
 
-            # 5. AI에게 보낼 최종 데이터 묶음 생성
+            # ### 수정된 부분 2: AI에 보낼 데이터에 모든 정보 포함 ###
             articles_for_ai = []
             for i, article_meta in enumerate(articles_meta):
                 articles_for_ai.append({
+                    "title": article_meta["title"],
+                    "url": article_meta["url"],
                     "media_name": article_meta["media_name"],
                     "point": article_meta["point"],
                     "content": article_contents[i]
                 })
 
-            # 6. Gemini로 3가지 관점 요약 생성
             perspectives = await get_perspectives_with_gemini(topic_name, articles_for_ai)
 
-            # 7. DB에 결과 업데이트
             await save_perspectives_and_update_status(summary_id, perspectives)
             print(f"✔️ ID {summary_id} 주제 처리 및 DB 저장 완료.")
             processed_count += 1
-
         except Exception as e:
             print(f"❌ ID {summary_id} 처리 중 오류 발생: {e}")
-            # 특정 주제에서 오류 발생 시, 해당 주제의 상태를 'FAILED'로 업데이트
             db_pool = get_db_pool()
             async with db_pool.acquire() as conn:
                 await conn.execute("UPDATE summary SET queue = 'FAILED' WHERE id = $1;", summary_id)
