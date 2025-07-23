@@ -1,23 +1,77 @@
 import httpx
 import json
 import asyncio
-from typing import List, Optional, Dict
+from typing import List, Optional, Dict, Any
 from db import get_db_pool
 from bs4 import BeautifulSoup
 import google.generativeai as genai
 from config import settings
 
-async def save_articles_to_db(articles: List[dict]):
+# --- 카테고리 정보를 메모리에 캐싱하여 DB 조회를 최소화 ---
+_category_map_cache = {}
+
+async def _get_category_id_map() -> Dict[str, int]:
+    """DB에서 카테고리 정보를 가져와 '이름:id' 형태의 딕셔너리로 만듭니다."""
+    global _category_map_cache
+    if _category_map_cache:
+        return _category_map_cache
+
+    db_pool = get_db_pool()
+    query = "SELECT id, name FROM categories;"
+    async with db_pool.acquire() as conn:
+        records = await conn.fetch(query)
+
+    # 네이버 섹션 이름은 대문자로 시작하므로, 소문자로 통일하여 저장
+    _category_map_cache = {record['name'].lower(): record['id'] for record in records}
+    # 네이버 URL의 'Politics' 같은 이름과 매칭되도록 추가
+    _category_map_cache.update({record['name'].lower().capitalize(): record['id'] for record in records})
+    _category_map_cache.update({
+        "politics": _category_map_cache.get("정치"),
+        "economy": _category_map_cache.get("경제"),
+        "society": _category_map_cache.get("사회"),
+        "life/culture": _category_map_cache.get("생활/문화"),
+        "it/science": _category_map_cache.get("it/과학"),
+        "world": _category_map_cache.get("세계"),
+    })
+
+    print("[완료] 카테고리 맵 캐시 생성 완료.")
+    return _category_map_cache
+
+async def _check_minimum_article_requirement(connection, category_id: int) -> bool:
+    """
+    해당 카테고리에서, 새로운 기사가 1개 에서 4개인 언론사가 있는지 확인합니다.
+    True를 반환하면 '최소 요건 미달'로, 분석을 취소해야 함을 의미합니다.
+    """
+    query = """
+        SELECT 1 FROM media_news
+        WHERE used = FALSE AND c_id = $1
+        GROUP BY m_id
+        HAVING COUNT(*) > 0 AND COUNT(*) < 5
+        LIMIT 1;
+    """
+    result = await connection.fetchrow(query, category_id)
+    return result is not None # 조건에 맞는 레코드가 하나라도 존재하면 True 반환
+
+async def get_all_categories() -> List[dict]:
+    """DB에 있는 모든 카테고리 목록을 가져옵니다."""
+    db_pool = get_db_pool()
+    query = "SELECT id, name FROM categories ORDER BY id;"
+    async with db_pool.acquire() as conn:
+        records = await conn.fetch(query)
+    return [dict(record) for record in records]
+
+
+async def save_articles_to_db(articles: List[dict], category_id: int):
     """가져온 기사들을 DB에 저장합니다."""
-    if not articles:
+    if not articles or not category_id:
         return
 
     db_pool = get_db_pool()
-
     records_to_insert = [
         (
             int(art.get("groupId")),
             int(art.get("articleId")),
+            category_id,  # c_id 추가
             art.get("title"),
             art.get("linkUrl"),
             art.get("imageUrl"),
@@ -26,28 +80,34 @@ async def save_articles_to_db(articles: List[dict]):
         for art in articles
     ]
 
+    # INSERT 쿼리에 c_id 추가
     insert_query = """
-                   INSERT INTO media_news (m_id, o_id, title, url, image_url, recent)
-                   VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (m_id, o_id) DO NOTHING; \
+                   INSERT INTO media_news (m_id, o_id, c_id, title, url, image_url, recent)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7) \
+                   ON CONFLICT (m_id, o_id) DO NOTHING; \
                    """
 
     async with db_pool.acquire() as connection:
-        # executemany는 반환값이 없으므로 result 변수에 저장할 필요가 없습니다.
         await connection.executemany(insert_query, records_to_insert)
 
 
 async def fetch_and_save_naver_news(code: str, part: str, before: Optional[str] = None) -> List[dict]:
-    """
-    네이버 뉴스 속보를 크롤링하고, 결과를 DB에 저장한 후, 원본 기사 리스트를 반환합니다.
-    """
+    """네이버 뉴스 속보를 크롤링하고, 카테고리 ID와 함께 DB에 저장합니다."""
+    # 카테고리 맵 가져오기
+    category_map = await _get_category_id_map()
+    # URL의 part(Politics)를 소문자로 바꿔서 id 조회
+    category_id = category_map.get(part.lower())
+
+    if not category_id:
+        print(f"[오류] '{part}'에 해당하는 카테고리를 찾을 수 없어 저장을 건너뜁니다.")
+        return []
+
     base_url = f"https://media.naver.com/newsflash/{code}/{part}"
     params = {}
     if before:
         params["before"] = before
 
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.3"
-    }
+    headers = {"User-Agent": "Mozilla/5.0 ..."} # User-Agent
 
     async with httpx.AsyncClient() as client:
         response = await client.get(base_url, params=params, headers=headers, timeout=10.0)
@@ -57,12 +117,12 @@ async def fetch_and_save_naver_news(code: str, part: str, before: Optional[str] 
     article_list = raw_data.get("list", [])
 
     if article_list:
-        # DB 저장 함수를 호출합니다.
-        await save_articles_to_db(article_list)
-        # 로그 메시지를 수정합니다. (실제 삽입된 개수 카운트 로직 삭제)
-        print(f"✅ 총 {len(article_list)}개 기사에 대해 DB 저장 시도 완료. (중복 기사는 제외됨)")
+        # DB 저장 함수에 category_id 전달
+        await save_articles_to_db(article_list, category_id)
+        print(f"[완료] 총 {len(article_list)}개 기사에 대해 DB 저장 시도 완료 (카테고리: {part}).")
 
     return article_list
+
 
 
 async def scrape_section_headlines(section_id: str) -> List[dict]:
@@ -201,7 +261,7 @@ async def save_summarized_headlines_to_db(summary: dict):
                                         """
                 await connection.executemany(insert_articles_query, records_to_insert)
 
-    print(f"✅ 총 {len(grouped_headlines)}개의 주제와 관련 기사들을 DB에 저장 시도 완료.")
+    print(f"[완료] 총 {len(grouped_headlines)}개의 주제와 관련 기사들을 DB에 저장 시도 완료.")
 
 
 async def get_ready_headlines() -> List[dict]:
@@ -213,29 +273,40 @@ async def get_ready_headlines() -> List[dict]:
     return [dict(record) for record in records]
 
 
-async def get_candidate_articles() -> List[dict]:
-    """모든 언론사의 최신 기사 10개씩을 DB에서 가져와 후보군으로 만듭니다."""
+async def get_candidate_articles(category_id: int) -> List[dict]:
+    """모든 언론사의 '사용되지 않은' 최신 기사 20개씩을 가져옵니다."""
     db_pool = get_db_pool()
-    # 쿼리문을 수정하여 media 테이블과 JOIN하고 point를 함께 선택
-    query = """
-        WITH RankedNews AS (
-            SELECT
-                mn.id,
-                mn.m_id,
-                mn.title,
-                mn.url,
-                m.point, -- media 테이블의 point 컬럼 추가
-                ROW_NUMBER() OVER(PARTITION BY mn.m_id ORDER BY mn.recent DESC) as rn
-            FROM
-                media_news AS mn
-            JOIN
-                media AS m ON mn.m_id = m.id
-        )
-        SELECT id, m_id, title, url, point FROM RankedNews WHERE rn <= 10;
-    """
     async with db_pool.acquire() as connection:
-        records = await connection.fetch(query)
+        # 1. 최소 기사 수 요건 확인
+        should_cancel = await _check_minimum_article_requirement(connection, category_id)
+        if should_cancel:
+            return None # 취소 신호
+
+        # 2. 요건을 통과하면 기사 가져오기
+        query = """
+            WITH RankedNews AS (
+                SELECT
+                    mn.id, mn.m_id, mn.title, mn.url, m.point,
+                    ROW_NUMBER() OVER(PARTITION BY mn.m_id ORDER BY mn.recent DESC) as rn
+                FROM media_news AS mn
+                JOIN media AS m ON mn.m_id = m.id
+                WHERE mn.used = FALSE AND mn.c_id = $1
+            )
+            SELECT id, m_id, title, url, point FROM RankedNews WHERE rn <= 20;
+        """
+        records = await connection.fetch(query, category_id)
+    print(f"[보고] AI 분석을 위해 사용되지 않은 기사 {len(records)}개를 가져왔습니다.")
     return [dict(record) for record in records]
+
+async def mark_articles_as_used(article_ids: List[int]):
+    """주어진 ID의 기사들의 used 상태를 TRUE로 변경합니다."""
+    if not article_ids:
+        return
+    db_pool = get_db_pool()
+    query = "UPDATE media_news SET used = TRUE WHERE id = ANY($1::bigint[]);"
+    async with db_pool.acquire() as connection:
+        await connection.execute(query, article_ids)
+    print(f"[작업] 기사 {len(article_ids)}개의 상태를 'used=TRUE'로 변경했습니다.")
 
 async def find_related_articles_with_gemini(topic: str, articles: List[dict]) -> List[int]:
     """하나의 주제와 후보 기사 목록을 받아, 연관된 기사 ID 목록을 AI로 찾아냅니다."""
@@ -271,7 +342,7 @@ async def find_related_articles_with_gemini(topic: str, articles: List[dict]) ->
         else:
             return []
     except (json.JSONDecodeError, AttributeError, ValueError) as e:
-        print(f"Gemini 응답 처리 실패 (주제: {topic}): {e}")
+        print(f"[오류] Gemini 응답 처리 실패 (주제: {topic}): {e}")
         return []  # 오류 발생 시 빈 리스트 반환
 
 
@@ -378,11 +449,10 @@ async def update_headlines_status(headline_ids: List[int], status: str):
 #         raise ValueError("AI로부터 유효한 JSON 형식의 클러스터링 결과를 받지 못했습니다.")
 
 
-async def generate_summary_with_gemini(articles: List[dict]) -> dict:
+async def generate_summary_with_gemini(articles: List[dict], category_name: str) -> dict:
     """
     기사 목록을 분석하여, 언론사별 1개 기사 규칙을 적용한 주제별 요약을 생성합니다.
     """
-    # AI에게는 id, m_id, title만 필요
     articles_for_prompt = [
         {"id": a["id"], "m_id": a["m_id"], "title": a["title"], "point": a["point"]}
         for a in articles
@@ -391,7 +461,7 @@ async def generate_summary_with_gemini(articles: List[dict]) -> dict:
     genai.configure(api_key=settings.gemini_api_key)
 
     prompt = f"""
-    당신은 수많은 뉴스를 분석하여 핵심 트렌드를 파악하는 최고의 정치권 데이터 분석가입니다.
+    당신은 '{category_name}' 분야의 수많은 뉴스를 분석하여 핵심 트렌드를 파악하는 최고의 데이터 분석가입니다.
     아래에 주어진 최신 뉴스 기사 목록을 전체적으로 분석해 주세요.
 
     [분석할 기사 목록]:
@@ -428,12 +498,12 @@ async def generate_summary_with_gemini(articles: List[dict]) -> dict:
         cleaned_response = response.text.strip().replace("```json", "").replace("```", "").strip()
         return json.loads(cleaned_response)
     except (json.JSONDecodeError, AttributeError, ValueError) as e:
-        print(f"Gemini 요약 생성 응답 처리 실패: {e}")
+        print(f"[오류] Gemini 요약 생성 응답 처리 실패: {e}")
         raise ValueError("AI로부터 유효한 JSON 형식의 요약 결과를 받지 못했습니다.")
 
 
 # --- 3. 새로운 DB 저장 함수 추가 ---
-async def save_summary_to_db(summary_data: dict):
+async def save_summary_to_db(summary_data: dict, category_id: int):
     """생성된 요약 데이터를 summary 및 summary_topic 테이블에 저장합니다."""
     db_pool = get_db_pool()
     summaries = summary_data.get("summaries", [])
@@ -451,8 +521,8 @@ async def save_summary_to_db(summary_data: dict):
 
             async with connection.transaction():
                 # summary 테이블에 주제 삽입 및 id 반환
-                insert_topic_query = "INSERT INTO summary (name) VALUES ($1) ON CONFLICT (name) DO NOTHING RETURNING id;"
-                summary_id_record = await connection.fetchrow(insert_topic_query, topic_name)
+                insert_topic_query = "INSERT INTO summary (name, c_id) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING RETURNING id;"
+                summary_id_record = await connection.fetchrow(insert_topic_query, topic_name, category_id)
 
                 # 이미 존재하여 삽입되지 않은 경우, 기존 id를 조회
                 if not summary_id_record:
@@ -570,7 +640,7 @@ async def get_perspectives_with_gemini(topic: str, articles_data: List[dict]) ->
         cleaned_response = response.text.strip().replace("```json", "").replace("```", "").strip()
         return json.loads(cleaned_response)
     except (json.JSONDecodeError, AttributeError, ValueError) as e:
-        print(f"Gemini 다각적 요약 응답 처리 실패 (주제: {topic}): {e}")
+        print(f"[오류] Gemini 다각적 요약 응답 처리 실패 (주제: {topic}): {e}")
         raise ValueError("AI로부터 유효한 JSON 형식의 요약 결과를 받지 못했습니다.")
 
 
@@ -613,19 +683,19 @@ async def process_synthesis_tasks():
     """다각적 요약 생성 작업을 총괄하는 메인 서비스 함수."""
     ready_summaries = await get_ready_summaries()
     if not ready_summaries:
-        print("💡 처리할 'READY' 상태의 요약 주제가 없습니다.")
+        print("[알림] 처리할 'READY' 상태의 요약 주제가 없습니다.")
         return {"message": "처리할 'READY' 상태의 요약 주제가 없습니다.", "processed_count": 0}
 
     processed_count = 0
     for summary in ready_summaries:
         summary_id = summary['id']
         topic_name = summary['name']
-        print(f"▶️ 주제 '{topic_name}' (ID: {summary_id}) 다각적 요약 생성 시작...")
+        print(f"[작업] 주제 '{topic_name}' (ID: {summary_id}) 다각적 요약 생성 시작...")
 
         try:
             articles_meta = await get_articles_for_summary(summary_id)
             if not articles_meta:
-                print(f"⚠️ ID {summary_id}에 연결된 기사가 없어 건너뜁니다.")
+                print(f"[경고] ID {summary_id}에 연결된 기사가 없어 건너뜁니다.")
                 continue
 
             scrape_tasks = [scrape_article_content(article['url']) for article in articles_meta]
@@ -645,12 +715,63 @@ async def process_synthesis_tasks():
             perspectives = await get_perspectives_with_gemini(topic_name, articles_for_ai)
 
             await save_perspectives_and_update_status(summary_id, perspectives)
-            print(f"✔️ ID {summary_id} 주제 처리 및 DB 저장 완료.")
+            print(f"[완료] ID {summary_id} 주제 처리 및 DB 저장 완료.")
             processed_count += 1
         except Exception as e:
-            print(f"❌ ID {summary_id} 처리 중 오류 발생: {e}")
+            print(f"[오류] ID {summary_id} 처리 중 오류 발생: {e}")
             db_pool = get_db_pool()
             async with db_pool.acquire() as conn:
                 await conn.execute("UPDATE summary SET queue = 'FAILED' WHERE id = $1;", summary_id)
 
     return {"message": f"총 {processed_count}개의 주제에 대한 다각적 요약 생성을 완료했습니다.", "processed_count": processed_count}
+
+
+async def process_summary_generation_by_category() -> Dict[str, Any]:
+    """카테고리별로 순회하며 AI 요약 생성 작업을 총괄합니다."""
+
+    # 1. 모든 카테고리 정보 가져오기
+    all_categories = await get_all_categories()
+    if not all_categories:
+        return {"message": "처리할 카테고리가 DB에 없습니다."}
+
+    overall_results = {}
+    total_saved_count = 0
+
+    # 2. 각 카테고리별로 작업 반복
+    for category in all_categories:
+        cat_id = category['id']
+        cat_name = category['name']
+        print(f"\n--- [ {cat_name} ] 카테고리 분석 시작 ---")
+
+        # 3. 해당 카테고리의 분석 대상 기사 가져오기
+        candidate_articles = await get_candidate_articles(cat_id)
+
+        if candidate_articles is None:
+            print(f"[알림]️ 최소 기사 수(5개) 미달 언론사가 있어 '{cat_name}' 카테고리 분석을 취소합니다.")
+            overall_results[cat_name] = {"message": "최소 기사 수 요건 미달로 분석 취소"}
+            continue
+
+        if not candidate_articles:
+            print(f"[알림] 분석할 새 기사가 없어 건너뜁니다.")
+            overall_results[cat_name] = {"message": "분석할 새 기사가 없습니다.", "data": {}}
+            continue
+
+        # 4. 가져온 기사들을 'used'로 처리
+        article_ids_to_mark = [article['id'] for article in candidate_articles]
+        await mark_articles_as_used(article_ids_to_mark)
+
+        # 5. AI 요약 생성
+        summary_data = await generate_summary_with_gemini(candidate_articles, cat_name)
+        if not summary_data.get("summaries"):
+            print(f"[알림] AI가 생성한 요약이 없습니다.")
+            overall_results[cat_name] = {"message": "AI가 요약을 생성하지 못했습니다.", "data": summary_data}
+            continue
+
+        # 6. DB에 저장
+        saved_count = await save_summary_to_db(summary_data, cat_id)
+        total_saved_count += saved_count
+        print(f"[완료] '{cat_name}' 카테고리 요약 {saved_count}개 저장 완료.")
+        overall_results[cat_name] = {"message": "요약 생성 및 저장 완료", "data": summary_data}
+
+    print(f"\n--- 모든 카테고리 분석 완료. 총 {total_saved_count}개의 주제가 처리되었습니다. ---")
+    return overall_results

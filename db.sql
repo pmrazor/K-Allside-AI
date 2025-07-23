@@ -5,6 +5,7 @@ DROP TABLE IF EXISTS summary_topic;
 DROP TABLE IF EXISTS summary_description;
 DROP TABLE IF EXISTS summary;
 DROP TABLE IF EXISTS media_news;
+DROP TABLE IF EXISTS categories;
 DROP TABLE IF EXISTS media;
 
 CREATE TABLE media (
@@ -14,16 +15,25 @@ CREATE TABLE media (
     recent BIGINT
 );
 
+CREATE TABLE categories (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100) NOT NULL UNIQUE,
+    code VARCHAR(50) NOT NULL UNIQUE
+);
+
 CREATE TABLE media_news (
     id SERIAL PRIMARY KEY,
     m_id INTEGER NOT NULL,
     o_id BIGINT NOT NULL,
+    c_id INTEGER NOT NULL,
     title VARCHAR(255) NOT NULL,
     url VARCHAR(255) NOT NULL,
     image_url VARCHAR(255),
     recent BIGINT NOT NULL,
+    used bool DEFAULT FALSE,
 
     FOREIGN KEY (m_id) REFERENCES media(id),
+    FOREIGN KEY (c_id) REFERENCES categories(id),
     UNIQUE (m_id, o_id)
 );
 
@@ -45,9 +55,14 @@ CREATE TABLE headlines_topic (
 
 CREATE TABLE summary (
     id SERIAL PRIMARY KEY,
+    c_id INTEGER NOT NULL,
     name VARCHAR(255) NOT NULL UNIQUE,
     queue VARCHAR(255) default 'READY',
-    created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    liked INTEGER DEFAULT 0,
+    watched INTEGER DEFAULT 0,
+
+    FOREIGN KEY (c_id) REFERENCES categories(id)
 );
 
 CREATE TABLE summary_description (
@@ -69,25 +84,56 @@ CREATE TABLE summary_topic (
 
     FOREIGN KEY (s_id) REFERENCES summary(id) ON DELETE CASCADE,
     FOREIGN KEY (n_id) REFERENCES media_news(id) ON DELETE CASCADE,
-    UNIQUE (s_id, n_id) -- 같은 주제에 같은 기사가 중복으로 들어가는 것을 방지
+    UNIQUE (s_id, n_id)
 );
 
-INSERT INTO media (id, name, point) VALUES (028, '한겨레', 0) ON CONFLICT (id) DO NOTHING;
-INSERT INTO media (id, name, point) VALUES (032, '경향신문', 0) ON CONFLICT (id) DO NOTHING;
-INSERT INTO media (id, name, point) VALUES (437, 'JTBC', 1) ON CONFLICT (id) DO NOTHING;
-INSERT INTO media (id, name, point) VALUES (001, '연합뉴스', 1) ON CONFLICT (id) DO NOTHING;
-INSERT INTO media (id, name, point) VALUES (214, 'MBC', 1) ON CONFLICT (id) DO NOTHING;
-INSERT INTO media (id, name, point) VALUES (052, 'YTN', 2) ON CONFLICT (id) DO NOTHING;
-INSERT INTO media (id, name, point) VALUES (056, 'KBS', 2) ON CONFLICT (id) DO NOTHING;
-INSERT INTO media (id, name, point) VALUES (055, 'SBS', 2) ON CONFLICT (id) DO NOTHING;
-INSERT INTO media (id, name, point) VALUES (025, '중앙일보', 3) ON CONFLICT (id) DO NOTHING;
-INSERT INTO media (id, name, point) VALUES (469, '한국일보', 3) ON CONFLICT (id) DO NOTHING;
-INSERT INTO media (id, name, point) VALUES (023, '조선일보', 4) ON CONFLICT (id) DO NOTHING;
-INSERT INTO media (id, name, point) VALUES (020, '동아일보', 4) ON CONFLICT (id) DO NOTHING;
+-- === media_news 테이블 인덱스 ===
+CREATE INDEX idx_media_news_m_id ON media_news(m_id);
+CREATE INDEX idx_media_news_c_id ON media_news(c_id);
+CREATE INDEX idx_media_news_recent ON media_news(recent);
+
+-- === summary 테이블 인덱스 ===
+CREATE INDEX idx_summary_queue ON summary(queue);
+
+-- === headlines 테이블 인덱스 ===
+CREATE INDEX idx_headlines_queue ON headlines(queue);
+
+-- === summary_topic 테이블 인덱스 ===
+CREATE INDEX idx_summary_topic_s_id ON summary_topic(s_id);
+CREATE INDEX idx_summary_topic_n_id ON summary_topic(n_id);
+
+-- === headlines_topic 테이블 인덱스 ===
+CREATE INDEX idx_headlines_topic_headline_id ON headlines_topic(headline_id);
+
+INSERT INTO media (id, name, point) VALUES
+    (028, '한겨레', 0),
+    (032, '경향신문', 0),
+    (437, 'JTBC', 1),
+    (001, '연합뉴스', 1),
+    (214, 'MBC', 1),
+    (052, 'YTN', 2),
+    (056, 'KBS', 2),
+    (055, 'SBS', 2),
+    (025, '중앙일보', 3),
+    (469, '한국일보', 3),
+    (023, '조선일보', 4),
+    (020, '동아일보', 4)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO categories (name, code) VALUES
+    ('정치', '100'),
+    ('경제', '101'),
+    ('사회', '102'),
+    ('생활/문화', '103'),
+    ('IT/과학', '105'),
+    ('세계', '104')
+ON CONFLICT (code) DO NOTHING;
 
 select * from media;
 
 select * from media_news;
+
+select * from categories;
 
 select n.id, n.title, m.point
 from media_news as n, media as m
@@ -97,7 +143,7 @@ select * from headlines;
 
 select * from headlines_topic;
 
-select * from summary;
+select * from summary order by id;
 
 select * from summary_description;
 
@@ -113,4 +159,4 @@ where m.id = n.m_id;
 
 select s.name, d.summary_conservative as "보수적 관점", d.summary_moderate as "중도 관점",  d.summary_progressive as "진보적 관점"
 from summary as s, summary_description as d
-where s.id = d.s_id and s.id = 2;
+where s.id = d.s_id and s.id = 1;

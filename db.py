@@ -9,7 +9,7 @@ async def connect_to_db():
     global pool
     try:
         pool = await asyncpg.create_pool(dsn=settings.database_url, min_size=1, max_size=10)
-        print("✅ DB 커넥션 풀 생성 완료.")
+        print("[DB] DB 커넥션 풀 생성 완료.")
     except Exception as e:
         print(f"❌ DB 연결 실패: {e}")
         sys.exit(1) # 연결 실패 시 프로그램 종료
@@ -19,7 +19,7 @@ async def close_db_connection():
     global pool
     if pool:
         await pool.close()
-        print("🔌 DB 커넥션 풀 해제 완료.")
+        print("[DB] DB 커넥션 풀 해제 완료.")
 
 def get_db_pool() -> asyncpg.Pool:
     """

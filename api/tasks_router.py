@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from typing import Dict, List
-from services.news_service import get_candidate_articles, generate_summary_with_gemini, save_summary_to_db, process_synthesis_tasks
+from services.news_service import get_candidate_articles, generate_summary_with_gemini, save_summary_to_db, process_synthesis_tasks, mark_articles_as_used, process_summary_generation_by_category
 from models.news_model import GeminiSummaryResponse
 
 router = APIRouter(
@@ -64,23 +64,11 @@ async def run_generate_summary_task():
     - 생성된 주제와 기사 연결 정보는 summary, summary_topic 테이블에 저장됩니다.
     """
     try:
-        # 1. 분석 대상 기사 목록 가져오기
-        candidate_articles = await get_candidate_articles()
-        if not candidate_articles:
-            return {"message": "분석할 최신 기사가 없습니다."}
-
-        # 2. AI를 통해 요약 생성
-        summary_data = await generate_summary_with_gemini(candidate_articles)
-        if not summary_data.get("summaries"):
-            return {"message": "AI가 요약을 생성하지 못했습니다.", "data": summary_data}
-
-        # 3. 생성된 요약을 DB에 저장
-        saved_count = await save_summary_to_db(summary_data)
-
-        return {
-            "message": f"요약 생성 및 저장 완료. 총 {saved_count}개의 주제가 처리되었습니다.",
-            "data": summary_data
-        }
+        # 새로 만든 메인 서비스 함수만 호출
+        result = await process_summary_generation_by_category()
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"작업 처리 중 오류 발생: {str(e)}")
 
     except ValueError as e:
         raise HTTPException(status_code=502, detail=str(e))
