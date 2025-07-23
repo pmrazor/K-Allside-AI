@@ -1,10 +1,11 @@
 -- 테이블 삭제
-DROP TABLE IF EXISTS media_news;
-DROP TABLE IF EXISTS media;
 DROP TABLE IF EXISTS headlines_topic;
 DROP TABLE IF EXISTS headlines;
 DROP TABLE IF EXISTS summary_topic;
+DROP TABLE IF EXISTS summary_description;
 DROP TABLE IF EXISTS summary;
+DROP TABLE IF EXISTS media_news;
+DROP TABLE IF EXISTS media;
 
 CREATE TABLE media (
     id INTEGER PRIMARY KEY,
@@ -49,6 +50,18 @@ CREATE TABLE summary (
     created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE summary_description (
+    id SERIAL PRIMARY KEY,
+    s_id BIGINT NOT NULL UNIQUE,
+    summary_conservative TEXT NOT NULL,
+    summary_moderate TEXT NOT NULL,
+    summary_progressive TEXT NOT NULL,
+    created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (s_id) REFERENCES summary(id) ON DELETE CASCADE
+);
+
 CREATE TABLE summary_topic (
     id SERIAL PRIMARY KEY,
     s_id BIGINT NOT NULL,
@@ -86,6 +99,8 @@ select * from headlines_topic;
 
 select * from summary;
 
+select * from summary_description;
+
 select * from summary_topic;
 
 select n.id, n.m_id, m.point, n.title
@@ -96,3 +111,6 @@ select m.name as 언론사, title as 제목, url as 링크, image_url as 이미�
 from media_news as n, media as m
 where m.id = n.m_id;
 
+select s.name, d.summary_conservative as "보수적 관점", d.summary_moderate as "중도 관점",  d.summary_progressive as "진보적 관점"
+from summary as s, summary_description as d
+where s.id = d.s_id and s.id = 1;

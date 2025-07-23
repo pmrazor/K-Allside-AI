@@ -41,3 +41,8 @@ class SummaryGroup(BaseModel):
 
 class GeminiSummaryCreationResponse(BaseModel):
     summaries: List[SummaryGroup]
+
+class ArticleContentResponse(BaseModel):
+    """기사 본문 스크레이핑 테스트 응답 모델"""
+    url: str
+    content: str

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from typing import List
-from models.news_model import HeadlineArticle, GeminiSummaryResponse
-from services.news_service import scrape_section_headlines, summarize_headlines_with_gemini, save_summarized_headlines_to_db
+from models.news_model import HeadlineArticle, GeminiSummaryResponse, ArticleContentResponse
+from services.news_service import scrape_section_headlines, summarize_headlines_with_gemini, save_summarized_headlines_to_db, scrape_article_content
 
 router = APIRouter(
     prefix="/scrape",
@@ -55,3 +55,22 @@ async def get_summarized_headlines(section_id: str):
     except Exception as e:
         # httpx 오류, 스크레이핑 오류 등
         raise HTTPException(status_code=500, detail=f"요청 처리 중 오류 발생: {e}")
+
+@router.get(
+    "/article-content",
+    response_model=ArticleContentResponse,
+    summary="개별 기사 본문 내용 스크레이핑 (테스트용)"
+)
+async def get_article_content_test(url: str):
+    """
+    쿼리 파라미터로 받은 뉴스 기사 URL의 본문 내용을 스크레이핑하여 반환합니다.
+    """
+    if not url:
+        raise HTTPException(status_code=400, detail="URL을 입력해주세요.")
+
+    content = await scrape_article_content(url)
+
+    if not content:
+        raise HTTPException(status_code=404, detail="기사 본문을 찾을 수 없거나 해당 URL에 접근할 수 없습니다.")
+
+    return {"url": url, "content": content}
