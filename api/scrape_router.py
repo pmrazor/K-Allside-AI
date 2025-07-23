@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from typing import List
 from models.news_model import HeadlineArticle, GeminiSummaryResponse
-from services.news_service import scrape_section_headlines, summarize_headlines_with_gemini
+from services.news_service import scrape_section_headlines, summarize_headlines_with_gemini, save_summarized_headlines_to_db
 
 router = APIRouter(
     prefix="/scrape",
@@ -43,6 +43,11 @@ async def get_summarized_headlines(section_id: str):
 
         # 2. Gemini API로 요약 요청
         summary = await summarize_headlines_with_gemini(headlines)
+
+        # 3. DB 저장
+        if summary.get("grouped_headlines"):
+            await save_summarized_headlines_to_db(summary)
+
         return summary
 
     except ValueError as e:

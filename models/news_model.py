@@ -34,3 +34,10 @@ class HeadlineGroup(BaseModel):
 class GeminiSummaryResponse(BaseModel):
     """Gemini API의 최종 요약 응답 모델"""
     grouped_headlines: List[HeadlineGroup]
+
+class SummaryGroup(BaseModel):
+    topic: str
+    article_ids: List[int]
+
+class GeminiSummaryCreationResponse(BaseModel):
+    summaries: List[SummaryGroup]
