@@ -1,7 +1,10 @@
 import httpx
+import json
 from typing import List, Optional
 from db import get_db_pool
 from bs4 import BeautifulSoup
+import google.generativeai as genai
+from config import settings
 
 async def save_articles_to_db(articles: List[dict]):
     """가져온 기사들을 DB에 저장합니다."""
@@ -94,3 +97,56 @@ async def scrape_section_headlines(section_id: str) -> List[dict]:
         headlines.append({"title": title, "link": link, "image_url": image_url})
 
     return headlines
+
+async def summarize_headlines_with_gemini(headlines: List[dict]) -> dict:
+    """
+    스크레이핑한 헤드라인 목록을 Gemini API로 보내 주제별로 요약하고 JSON으로 받습니다.
+    """
+    # Gemini API 설정
+    genai.configure(api_key=settings.gemini_api_key)
+
+    # Gemini에 전달할 프롬프트(명령어) 작성
+    prompt_text = """
+    당신은 대한민국 최고의 정치권 뉴스 편집자입니다. 아래에 주어진 10개의 최신 뉴스 기사 제목과 링크 목록을 분석해 주세요.
+
+    임무:
+    1. 내용이 서로 연관된 기사들을 그룹으로 묶어주세요.
+    2. 그 중 정치권에 관련된 내용만 남겨주세요
+    3. 각 그룹의 핵심 내용을 가장 잘 나타내는 '대표 주제'를 한 문장으로 생성해 주세요. 존대 이런거 없이 진짜 뉴스처럼요.
+    4. 아래의 JSON 출력 형식에 맞춰서 결과를 생성해 주세요. 다른 설명이나 텍스트 없이 오직 JSON 객체만 반환해야 합니다.
+
+    입력 기사 목록:
+    {headlines_str}
+
+    JSON 출력 형식:
+    {{
+      "grouped_headlines": [
+        {{
+          "topic": "AI가 생성한 첫 번째 그룹의 대표 주제",
+          "articles": [
+            {{"title": "관련 기사 제목 1", "link": "관련 기사 링크 1"}},
+            {{"title": "관련 기사 제목 2", "link": "관련 기사 링크 2"}}
+          ]
+        }},
+        {{
+          "topic": "AI가 생성한 두 번째 그룹의 대표 주제",
+          "articles": [
+            {{"title": "다른 관련 기사 제목 3", "link": "다른 관련 기사 링크 3"}}
+          ]
+        }}
+      ]
+    }}
+    """.format(headlines_str=json.dumps(headlines, indent=2, ensure_ascii=False))
+
+    # Gemini 모델 생성 및 콘텐츠 생성
+    model = genai.GenerativeModel('gemini-2.5-flash')
+    response = await model.generate_content_async(prompt_text)
+
+    # Gemini 응답에서 JSON 텍스트 추출 및 파싱
+    try:
+        # 응답 텍스트에서 ```json ``` 마크다운 블록 제거
+        cleaned_response = response.text.strip().replace("```json", "").replace("```", "").strip()
+        return json.loads(cleaned_response)
+    except (json.JSONDecodeError, AttributeError) as e:
+        print(f"Gemini 응답 파싱 실패: {e}")
+        raise ValueError("AI로부터 유효한 JSON 응답을 받지 못했습니다.")

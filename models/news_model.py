@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import List, Optional
 
 class NewsArticle(BaseModel):
     """API가 반환할 개별 뉴스 기사의 데이터 구조"""
@@ -20,3 +20,17 @@ class HeadlineArticle(BaseModel):
     title: str
     link: str
     image_url: Optional[str] = None # 이미지가 없는 기사도 있을 수 있으므로 Optional
+
+class GroupedArticle(BaseModel):
+    """주제별로 그룹화된 개별 기사"""
+    title: str
+    link: str
+
+class HeadlineGroup(BaseModel):
+    """대표 주제와 기사 목록을 포함하는 그룹"""
+    topic: str = Field(..., description="AI가 선정한 그룹의 대표 주제")
+    articles: List[GroupedArticle]
+
+class GeminiSummaryResponse(BaseModel):
+    """Gemini API의 최종 요약 응답 모델"""
+    grouped_headlines: List[HeadlineGroup]
