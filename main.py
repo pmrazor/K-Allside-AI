@@ -1,6 +1,9 @@
 from fastapi import FastAPI
 from contextlib import asynccontextmanager
+# 라우터
 from api.news_router import router as news_router
+from api.scrape_router import router as scrape_router
+# DB
 from db import connect_to_db, close_db_connection
 
 # --- DB 라이프 스팬 ---
@@ -24,6 +27,7 @@ app = FastAPI(
 )
 
 app.include_router(news_router, prefix="/api/v1")
+app.include_router(scrape_router, prefix="/api/v1")
 
 @app.get("/")
 async def root():

@@ -1,4 +1,5 @@
 from pydantic import BaseModel, Field
+from typing import Optional
 
 class NewsArticle(BaseModel):
     """API가 반환할 개별 뉴스 기사의 데이터 구조"""
@@ -13,3 +14,9 @@ class NewsArticle(BaseModel):
         # 응답 시 snake_case(group_id)를 camelCase(groupId)로 변환해주는 설정 대신,
         # 입력(alias)과 출력 모두를 유연하게 처리하기 위해 allow_population_by_field_name을 사용
         populate_by_name = True
+
+class HeadlineArticle(BaseModel):
+    """네이버 섹션 헤드라인 스크레이핑 결과 모델"""
+    title: str
+    link: str
+    image_url: Optional[str] = None # 이미지가 없는 기사도 있을 수 있으므로 Optional
