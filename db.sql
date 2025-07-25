@@ -87,6 +87,19 @@ CREATE TABLE summary_topic (
     UNIQUE (s_id, n_id)
 );
 
+-- CREATE TABLE summary_likes (
+--     id SERIAL PRIMARY KEY,
+--     u_id INTEGER NOT NULL,
+--     s_id INTEGER NOT NULL,
+--     created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+--
+--     FOREIGN KEY (u_id) REFERENCES users(id) ON DELETE CASCADE,
+--     FOREIGN KEY (s_id) REFERENCES summary(id) ON DELETE CASCADE,
+--
+--     -- 유저당 하나의 summary에 대해 한 번만 좋아요 가능
+--     UNIQUE(u_id, s_id)
+-- );
+
 -- === media_news 테이블 인덱스 ===
 CREATE INDEX idx_media_news_m_id ON media_news(m_id);
 CREATE INDEX idx_media_news_c_id ON media_news(c_id);
@@ -104,6 +117,10 @@ CREATE INDEX idx_summary_topic_n_id ON summary_topic(n_id);
 
 -- === headlines_topic 테이블 인덱스 ===
 CREATE INDEX idx_headlines_topic_headline_id ON headlines_topic(headline_id);
+
+-- === summary_likes 테이블 인덱스 ===
+-- CREATE INDEX idx_user_likes_user_id ON user_likes(user_id);
+-- CREATE INDEX idx_user_likes_summary_id ON user_likes(summary_id);
 
 INSERT INTO media (id, name, point) VALUES
     (028, '한겨레', 0),
@@ -137,7 +154,7 @@ select * from categories;
 
 select n.id, n.title, m.point
 from media_news as n, media as m
-where n.m_id = m.id and n.id = 169;
+where n.m_id = m.id and n.id = 36;
 
 select * from headlines;
 
@@ -153,10 +170,10 @@ select n.id, n.m_id, m.point, n.title
 from media_news as n, media as m
 where n.m_id = m.id;
 
-select m.name as 언론사, title as 제목, url as 링크, image_url as 이미지, n.recent as 시간
-from media_news as n, media as m
-where m.id = n.m_id;
+select m.name as 언론사, c.name as 카테고리, title as 제목, url as 링크, image_url as 이미지, n.recent as 시간
+from media_news as n, media as m, categories as c
+where m.id = n.m_id and c.id = n.c_id;
 
-select s.name, d.summary_conservative as "보수적 관점", d.summary_moderate as "중도 관점",  d.summary_progressive as "진보적 관점"
+select s.name as "기사 제목", d.summary_conservative as "보수적 관점", d.summary_moderate as "중도 관점",  d.summary_progressive as "진보적 관점"
 from summary as s, summary_description as d
 where s.id = d.s_id and s.id = 1;
