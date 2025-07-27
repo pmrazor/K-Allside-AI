@@ -1,6 +1,7 @@
 import httpx
 import json
 import asyncio
+from datetime import datetime
 from typing import List, Optional, Dict, Any
 from db import get_db_pool
 from bs4 import BeautifulSoup
@@ -43,14 +44,19 @@ async def _check_minimum_article_requirement(connection, category_id: int) -> bo
     True를 반환하면 '최소 요건 미달'로, 분석을 취소해야 함을 의미합니다.
     """
     query = """
-        SELECT 1 FROM media_news
-        WHERE used = FALSE AND c_id = $1
-        GROUP BY m_id
-        HAVING COUNT(*) > 0 AND COUNT(*) < 5
-        LIMIT 1;
-    """
+            SELECT COUNT(*) as non_compliant_count
+            FROM (SELECT 1 \
+                  FROM media_news \
+                  WHERE used = FALSE \
+                    AND c_id = $1 \
+                  GROUP BY m_id \
+                  HAVING COUNT(*) > 0 \
+                     AND COUNT(*) < 3) as subquery; \
+            """
     result = await connection.fetchrow(query, category_id)
-    return result is not None # 조건에 맞는 레코드가 하나라도 존재하면 True 반환
+
+    # 카운트가 3 이상이면 True를 반환
+    return result and result['non_compliant_count'] >= 3
 
 async def get_all_categories() -> List[dict]:
     """DB에 있는 모든 카테고리 목록을 가져옵니다."""
@@ -60,6 +66,29 @@ async def get_all_categories() -> List[dict]:
         records = await conn.fetch(query)
     return [dict(record) for record in records]
 
+
+async def _generate_next_display_id(connection) -> int:
+    """
+    오늘 날짜의 마지막 display_id를 찾아 다음 번호를 생성합니다. (예: 20250726001)
+    """
+    # 1. 오늘 날짜를 숫자로 변환 (예: 20250726)
+    today_val = int(datetime.now().strftime('%Y%m%d'))
+
+    # 2. 오늘 날짜의 ID 범위를 계산 (예: 20250726000 ~ 20250727000)
+    start_of_day_id = today_val * 1000
+    end_of_day_id = (today_val + 1) * 1000
+
+    # 3. DB에서 오늘 날짜의 마지막 ID를 숫자로 조회
+    query = "SELECT display_id FROM summary WHERE display_id >= $1 AND display_id < $2 ORDER BY display_id DESC LIMIT 1;"
+    last_id_record = await connection.fetchrow(query, start_of_day_id, end_of_day_id)
+    print("[체크 3] last_id :", last_id_record)
+
+    if last_id_record and last_id_record['display_id']:
+        # 마지막 ID가 있으면, 그 숫자에 단순히 +1
+        return last_id_record['display_id'] + 1
+    else:
+        # 오늘 첫 ID라면, 시작 번호에 +1
+        return start_of_day_id + 1
 
 async def save_articles_to_db(articles: List[dict], category_id: int):
     """가져온 기사들을 DB에 저장합니다."""
@@ -502,7 +531,6 @@ async def generate_summary_with_gemini(articles: List[dict], category_name: str)
         raise ValueError("AI로부터 유효한 JSON 형식의 요약 결과를 받지 못했습니다.")
 
 
-# --- 3. 새로운 DB 저장 함수 추가 ---
 async def save_summary_to_db(summary_data: dict, category_id: int):
     """생성된 요약 데이터를 summary 및 summary_topic 테이블에 저장합니다."""
     db_pool = get_db_pool()
@@ -520,17 +548,25 @@ async def save_summary_to_db(summary_data: dict, category_id: int):
                 continue
 
             async with connection.transaction():
-                # summary 테이블에 주제 삽입 및 id 반환
-                insert_topic_query = "INSERT INTO summary (name, c_id) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING RETURNING id;"
-                summary_id_record = await connection.fetchrow(insert_topic_query, topic_name, category_id)
+                # 1. 먼저 주제(name)로 기존 데이터가 있는지 확인합니다.
+                summary_id_record = await connection.fetchrow("SELECT id FROM summary WHERE name = $1", topic_name)
 
-                # 이미 존재하여 삽입되지 않은 경우, 기존 id를 조회
-                if not summary_id_record:
-                    summary_id_record = await connection.fetchrow("SELECT id FROM summary WHERE name = $1", topic_name)
+                if summary_id_record:
+                    # 2. 데이터가 있으면, 기존 id를 사용합니다.
+                    summary_id = summary_id_record['id']
+                else:
+                    # 3. 데이터가 없으면, 그때 display_id를 생성하고 새로 INSERT 합니다.
+                    display_id = await _generate_next_display_id(connection)
+                    insert_topic_query = """
+                                         INSERT INTO summary (name, c_id, display_id) \
+                                         VALUES ($1, $2, $3)
+                                         RETURNING id; \
+                                         """
+                    new_summary_record = await connection.fetchrow(insert_topic_query, topic_name, category_id,
+                                                                   display_id)
+                    if not new_summary_record: continue  # INSERT 실패 시 건너뛰기
+                    summary_id = new_summary_record['id']
 
-                if not summary_id_record: continue
-
-                summary_id = summary_id_record['id']
                 saved_topics_count += 1
 
                 # summary_topic 테이블에 기사 id 연결
@@ -622,6 +658,7 @@ async def get_perspectives_with_gemini(topic: str, articles_data: List[dict]) ->
         위 데이터를 기반으로 [대표 주제]에 대한 다음 세 가지 관점의 요약문을 각각 300 ~ 500자 내외로 생성해 주세요.
         필요하다면, "(언론사명 인용)"과 같은 형식으로 기사 내에서 언급된 내용과 의견을 명시하여 신뢰도를 높일 수 있습니다.
         혹시 인용한다면 마크다운을 이용해서 하이퍼링크로 언론사명에 기사 url을 연결해주세요.
+        글 내용을 적을 땐, 정치 성향적 언론들은 같이 언급은 가급적 피하고, 글 전체의 논조에 어느 정도의 정치 성향 늬앙스만 포함 시켜주세요.
         1.  **보수적 관점의 요약**: 'point'가 높은 언론사들의 논조를 중심으로 사안을 분석하고 요약합니다.
         2.  **중도적 관점의 요약**: 양측의 주장을 객관적으로 전달하며 사실 관계를 중심으로 균형 잡힌 시각을 제시합니다.
         3.  **진보적 관점의 요약**: 'point'가 낮은 언론사들의 논조를 중심으로 사안을 분석하고 요약합니다.

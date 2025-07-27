@@ -55,6 +55,7 @@ CREATE TABLE headlines_topic (
 
 CREATE TABLE summary (
     id SERIAL PRIMARY KEY,
+    display_id BIGINT NOT NULL,
     c_id INTEGER NOT NULL,
     name VARCHAR(255) NOT NULL UNIQUE,
     queue VARCHAR(255) default 'READY',
@@ -150,6 +151,8 @@ select * from media;
 
 select * from media_news;
 
+-- update media_news set used = false;
+
 select * from categories;
 
 select n.id, n.title, m.point
@@ -172,8 +175,12 @@ where n.m_id = m.id;
 
 select m.name as 언론사, c.name as 카테고리, title as 제목, url as 링크, image_url as 이미지, n.recent as 시간
 from media_news as n, media as m, categories as c
-where m.id = n.m_id and c.id = n.c_id;
+where m.id = n.m_id and c.id = n.c_id and n.used = FALSE;
 
 select s.name as "기사 제목", d.summary_conservative as "보수적 관점", d.summary_moderate as "중도 관점",  d.summary_progressive as "진보적 관점"
 from summary as s, summary_description as d
 where s.id = d.s_id and s.id = 1;
+
+update summary
+set queue = 'READY'
+where id = 13;
