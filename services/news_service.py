@@ -81,7 +81,7 @@ async def _generate_next_display_id(connection) -> int:
     # 3. DB에서 오늘 날짜의 마지막 ID를 숫자로 조회
     query = "SELECT display_id FROM summary WHERE display_id >= $1 AND display_id < $2 ORDER BY display_id DESC LIMIT 1;"
     last_id_record = await connection.fetchrow(query, start_of_day_id, end_of_day_id)
-    print("[체크 3] last_id :", last_id_record)
+    # print("[체크 3] last_id :", last_id_record)
 
     if last_id_record and last_id_record['display_id']:
         # 마지막 ID가 있으면, 그 숫자에 단순히 +1
@@ -503,7 +503,7 @@ async def generate_summary_with_gemini(articles: List[dict], category_name: str)
     4. 중요도가 낮거나 어떤 그룹에도 속하지 않는 기사들은 결과에 포함하지 않아도 됩니다. 비 정치권 뉴스도 포함 안해도 됩니다.
     5. 연관기사가 3개 미만으로 나오는 것들은 결과에 포함시키지 말아주세요.
     6. 연관기사가 3개 이상일 땐, 포인트가 0~1, 2, 3~4인 기사가 하나씩은 있나 확인해주세요, 없는 주제면 포함 안해도 됩니다. (포인트 확인만 합니다, 그룹당 기사가 1개여야 한다는 얘기가 아닙니다)
-    7. 속보가 자주 언급되면 대표 주제 앞에 [속보]를 붙여주세요.
+    7. 속보가 3번 이상 언급 되면 대표 주제 앞에 [속보]를 붙여주세요.
     8. 결과는 아래의 'JSON 출력 형식'을 완벽하게 준수해야 하며, 다른 어떤 설명도 덧붙이지 마세요. 저 형식만 준수해주세요.
 
     [JSON 출력 형식]:
@@ -655,21 +655,24 @@ async def get_perspectives_with_gemini(topic: str, articles_data: List[dict]) ->
         {json.dumps(articles_data, indent=2, ensure_ascii=False)}
 
         [임무]:
-        위 데이터를 기반으로 [대표 주제]에 대한 다음 세 가지 관점의 요약문을 각각 300 ~ 500자 내외로 생성해 주세요.
-        필요하다면, "(언론사명 인용)"과 같은 형식으로 기사 내에서 언급된 내용과 의견을 명시하여 신뢰도를 높일 수 있습니다.
-        혹시 인용한다면 마크다운을 이용해서 하이퍼링크로 언론사명에 기사 url을 연결해주세요.
+        위 데이터를 기반으로 [대표 주제]에 대한 다음 세 가지 관점의 요약문을 각각 300 ~ 500자 내외로 생성해 주세요. 그리고 가장 주요한 태그 3개를 반환해 주세요.
+        필요하다면, "(언론사명 인용)"과 같은 형식으로 기사 내에서 언급된 내용과 의견을 명시하고 출처를 밝혀, 신뢰도를 높일 수 있습니다.
+        혹시 언론사 내용을 인용한다면 마크다운을 이용해서 [언론사명](해당기사 url)(언론사명 인용) 이렇게 하이퍼링크로 언론사명에 출처 기사 url을 꼭 연결해주세요.
         글 내용을 적을 땐, 정치 성향적 언론들은 같이 언급은 가급적 피하고, 글 전체의 논조에 어느 정도의 정치 성향 늬앙스만 포함 시켜주세요.
         1.  **보수적 관점의 요약**: 'point'가 높은 언론사들의 논조를 중심으로 사안을 분석하고 요약합니다.
         2.  **중도적 관점의 요약**: 양측의 주장을 객관적으로 전달하며 사실 관계를 중심으로 균형 잡힌 시각을 제시합니다.
         3.  **진보적 관점의 요약**: 'point'가 낮은 언론사들의 논조를 중심으로 사안을 분석하고 요약합니다.
+        4.  태그: 모든 언론의 내용을 종합하여 가장 주요해 보이는 태그 3개를 선정하여 반환합니다.
 
         [출력 형식]:
-        반드시 아래의 키를 가진 JSON 형식으로만 응답해야 합니다. 다른 설명은 절대 포함하지 마세요.
+        반드시 아래의 키를 가진 JSON 형식으로만 응답해야 합니다. 구조변경이나, 다른 설명은 절대 포함하지 마세요.
         {{
           "conservative_summary": "보수적 관점의 요약 내용...",
           "moderate_summary": "중도적 관점의 요약 내용...",
           "progressive_summary": "진보적 관점의 요약 내용..."
+          "tags": ["태그1", "태그2", "태그3"]
         }}
+        중요: 반드시 위 4개 키(conservative_summary, moderate_summary, progressive_summary, tags)를 모두 포함해야 합니다.
         """
     model = genai.GenerativeModel('gemini-2.5-flash')
     try:
@@ -700,8 +703,14 @@ async def save_perspectives_and_update_status(summary_id: int, perspectives: dic
                        updated_time = CURRENT_TIMESTAMP; \
                    """
 
-    # 2. summary 테이블의 상태를 'PROCESSED'로 변경
-    update_query = "UPDATE summary SET queue = 'PROCESSED' WHERE id = $1;"
+    # 2. summary 테이블의 상태를 'PROCESSED'로 변경, 그리고 업데이트 타임 시간 업데이트
+    update_query = """
+                   UPDATE summary
+                   SET queue        = 'PROCESSED', \
+                       tags = $2,
+                       updated_time = CURRENT_TIMESTAMP
+                   WHERE id = $1; \
+                   """
 
     async with db_pool.acquire() as conn:
         # 두 작업을 하나의 트랜잭션으로 묶어 원자성을 보장합니다.
@@ -713,7 +722,11 @@ async def save_perspectives_and_update_status(summary_id: int, perspectives: dic
                 perspectives.get("moderate_summary"),
                 perspectives.get("progressive_summary")
             )
-            await conn.execute(update_query, summary_id)
+            await conn.execute(
+                update_query,
+                summary_id,
+                perspectives.get("tags", [])  # 태그가 없으면 빈 배열
+            )
 
 
 async def process_synthesis_tasks():
