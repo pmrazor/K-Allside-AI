@@ -7,31 +7,28 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 import asyncio
 
-router = APIRouter(
-    prefix="/news",
-    tags=["News"]
-)
+router = APIRouter(prefix="/news", tags=["News"])
 
 # 전역 스케줄러 인스턴스
 _scheduler = None
 
 # 뉴스 소스 및 카테고리 정의 (3자리 문자열로 수정)
 NEWS_SOURCES = [
-    ("028", '한겨레', 0),
-    ("032", '경향신문', 0),
-    ("437", 'JTBC', 1),
-    ("001", '연합뉴스', 1),
-    ("214", 'MBC', 1),
-    ("052", 'YTN', 2),
-    ("056", 'KBS', 2),
-    ("055", 'SBS', 2),
-    ("025", '중앙일보', 3),
-    ("469", '한국일보', 3),
-    ("023", '조선일보', 4),
-    ("020", '동아일보', 4)
+    ("028", "한겨레", 0),
+    ("032", "경향신문", 0),
+    ("437", "JTBC", 1),
+    ("001", "연합뉴스", 1),
+    ("214", "MBC", 1),
+    ("052", "YTN", 2),
+    ("056", "KBS", 2),
+    ("055", "SBS", 2),
+    ("025", "중앙일보", 3),
+    ("469", "한국일보", 3),
+    ("023", "조선일보", 4),
+    ("020", "동아일보", 4),
 ]
 
-CATEGORIES = ['Politics', 'Economy', 'Society', 'World']
+CATEGORIES = ["Politics", "Economy", "Society", "World"]
 
 # 서버 URL 설정
 BASE_URL = "http://localhost:8000/api/v1"
@@ -61,7 +58,9 @@ async def call_tasks_api(endpoint: str, method: str = "POST"):
                 print(f"[성공] {endpoint} API 호출 성공")
                 return result
             else:
-                print(f"[실패] {endpoint} API 호출 실패: {response.status_code} - {response.text}")
+                print(
+                    f"[실패] {endpoint} API 호출 실패: {response.status_code} - {response.text}"
+                )
                 return None
 
     except httpx.TimeoutException:
@@ -97,7 +96,9 @@ async def scheduled_news_parsing():
                 # 각 카테고리를 1번씩 파싱
                 for attempt in range(1):
                     try:
-                        articles = await fetch_and_save_naver_news(source_code, category)
+                        articles = await fetch_and_save_naver_news(
+                            source_code, category
+                        )
                         total_articles += len(articles)
                         successful_requests += 1
                         print(f"  시도 {attempt + 1}: {len(articles)}개 기사 수집")
@@ -111,11 +112,15 @@ async def scheduled_news_parsing():
                 await asyncio.sleep(2)
 
             except Exception as e:
-                print(f"[오류] {source_name}({source_code}) - {category} 전체 실패: {e}")
+                print(
+                    f"[오류] {source_name}({source_code}) - {category} 전체 실패: {e}"
+                )
                 continue
 
     print(f"=== 뉴스 파싱 완료 ===")
-    print(f"[알림] 총 {total_articles}개 기사 수집 (성공: {successful_requests}, 실패: {failed_requests})")
+    print(
+        f"[알림] 총 {total_articles}개 기사 수집 (성공: {successful_requests}, 실패: {failed_requests})"
+    )
 
     # 2단계: 요약 생성 (generate-summary)
     print("=== 2단계: 요약 생성 시작 ===")
@@ -127,7 +132,9 @@ async def scheduled_news_parsing():
         print(f"요약 결과: {summary_result}")
         proceed_to_next = True
     elif summary_result == "timeout_but_continue":
-        print("[오류] 2단계 타임아웃: 하지만 백그라운드 실행 중으로 추정하여 다음 단계 진행")
+        print(
+            "[오류] 2단계 타임아웃: 하지만 백그라운드 실행 중으로 추정하여 다음 단계 진행"
+        )
         proceed_to_next = True
     else:
         print("[실패] 2단계 실패: 요약 생성 실패")
@@ -186,7 +193,7 @@ def start_news_scheduler():
         scheduled_news_parsing,
         trigger=IntervalTrigger(minutes=30),
         id="auto_news_pipeline",
-        replace_existing=True
+        replace_existing=True,
     )
 
     if not scheduler.running:
@@ -214,16 +221,21 @@ def stop_news_scheduler():
 @router.get(
     "/{code}/{part}",
     response_model=List[NewsArticle],
-    summary="언론사 및 카테고리별 뉴스 조회 및 저장"
+    summary="언론사 및 카테고리별 뉴스 조회 및 저장",
 )
 async def get_news_route(code: str, part: str, before: Optional[str] = None):
     try:
         articles = await fetch_and_save_naver_news(code, part, before)
         return articles
     except httpx.RequestError as exc:
-        raise HTTPException(status_code=503, detail=f"외부 서비스(네이버) 요청 실패: {exc}")
+        raise HTTPException(
+            status_code=503, detail=f"외부 서비스(네이버) 요청 실패: {exc}"
+        )
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=exc.response.status_code, detail=f"외부 서비스(네이버) 오류: {exc.response.text}")
+        raise HTTPException(
+            status_code=exc.response.status_code,
+            detail=f"외부 서비스(네이버) 오류: {exc.response.text}",
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"서버 내부 오류 발생: {e}")
 
@@ -257,7 +269,11 @@ async def get_scheduler_status():
     return {
         "scheduler_running": scheduler.running if scheduler else False,
         "jobs_count": len(jobs) if jobs else 0,
-        "jobs": [{"id": job.id, "next_run": str(job.next_run_time)} for job in jobs] if jobs else []
+        "jobs": (
+            [{"id": job.id, "next_run": str(job.next_run_time)} for job in jobs]
+            if jobs
+            else []
+        ),
     }
 
 
@@ -289,13 +305,17 @@ async def run_news_parsing_only():
                         try:
                             print(f"  🔄 시도 {attempt + 1}")
                             # 🔥 수정: category.lower() → category (대문자 그대로)
-                            articles = await fetch_and_save_naver_news(source_code, category)
+                            articles = await fetch_and_save_naver_news(
+                                source_code, category
+                            )
 
                             article_count = len(articles) if articles else 0
                             total_articles += article_count
                             success_count += 1
 
-                            print(f"  ✅ 시도 {attempt + 1}: {article_count}개 기사 수집")
+                            print(
+                                f"  ✅ 시도 {attempt + 1}: {article_count}개 기사 수집"
+                            )
                             await asyncio.sleep(1)
 
                         except Exception as e:
@@ -306,7 +326,9 @@ async def run_news_parsing_only():
                     await asyncio.sleep(2)
 
                 except Exception as e:
-                    print(f"❌ {source_name}({source_code}) - {category} 전체 실패: {e}")
+                    print(
+                        f"❌ {source_name}({source_code}) - {category} 전체 실패: {e}"
+                    )
                     error_count += 1
                     continue
 
@@ -314,7 +336,7 @@ async def run_news_parsing_only():
             "message": f"뉴스 파싱 완료: {total_articles}개 기사 수집",
             "total_articles": total_articles,
             "success_count": success_count,
-            "error_count": error_count
+            "error_count": error_count,
         }
 
         print(f"📊 최종 결과: {result}")
@@ -322,9 +344,11 @@ async def run_news_parsing_only():
 
     except Exception as e:
         import traceback
+
         print(f"❌ 전체 오류: {e}")
         print(f"상세 오류: {traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"뉴스 파싱 중 오류: {e}")
+
 
 # 별도 엔드포인트로 테스트
 @router.post("/debug/test-service")
@@ -336,15 +360,12 @@ async def test_service_directly_post():
             "success": True,
             "count": len(articles) if articles else 0,
             "articles": articles[:3] if articles else [],
-            "type": str(type(articles))
+            "type": str(type(articles)),
         }
     except Exception as e:
         import traceback
-        return {
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }
+
+        return {"success": False, "error": str(e), "traceback": traceback.format_exc()}
 
 
 @router.post("/debug/simple-synthesis-test")
@@ -357,14 +378,15 @@ async def simple_synthesis_test():
         return {
             "test_completed": True,
             "result": result,
-            "result_type": str(type(result))
+            "result_type": str(type(result)),
         }
     except Exception as e:
         import traceback
+
         return {
             "test_completed": False,
             "error": str(e),
-            "traceback": traceback.format_exc()
+            "traceback": traceback.format_exc(),
         }
 
 

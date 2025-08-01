@@ -1,17 +1,24 @@
 from fastapi import APIRouter, HTTPException
 from typing import List
-from models.news_model import HeadlineArticle, GeminiSummaryResponse, ArticleContentResponse
-from services.news_service import scrape_section_headlines, summarize_headlines_with_gemini, save_summarized_headlines_to_db, scrape_article_content
-
-router = APIRouter(
-    prefix="/scrape",
-    tags=["Scraping"]
+from models.news_model import (
+    HeadlineArticle,
+    GeminiSummaryResponse,
+    ArticleContentResponse,
 )
+from services.news_service import (
+    scrape_section_headlines,
+    summarize_headlines_with_gemini,
+    save_summarized_headlines_to_db,
+    scrape_article_content,
+)
+
+router = APIRouter(prefix="/scrape", tags=["Scraping"])
+
 
 @router.get(
     "/section/{section_id}",
     response_model=List[HeadlineArticle],
-    summary="네이버 뉴스 섹션 헤드라인 스크레이핑"
+    summary="네이버 뉴스 섹션 헤드라인 스크레이핑",
 )
 async def get_scraped_headlines(section_id: str):
     """
@@ -29,7 +36,7 @@ async def get_scraped_headlines(section_id: str):
 @router.get(
     "/section/{section_id}/summarize",
     response_model=GeminiSummaryResponse,
-    summary="네이버 뉴스 헤드라인 주제별 요약 (Gemini)"
+    summary="네이버 뉴스 헤드라인 주제별 요약 (Gemini)",
 )
 async def get_summarized_headlines(section_id: str):
     """
@@ -56,10 +63,11 @@ async def get_summarized_headlines(section_id: str):
         # httpx 오류, 스크레이핑 오류 등
         raise HTTPException(status_code=500, detail=f"요청 처리 중 오류 발생: {e}")
 
+
 @router.get(
     "/article-content",
     response_model=ArticleContentResponse,
-    summary="개별 기사 본문 내용 스크레이핑 (테스트용)"
+    summary="개별 기사 본문 내용 스크레이핑 (테스트용)",
 )
 async def get_article_content_test(url: str):
     """
@@ -71,6 +79,9 @@ async def get_article_content_test(url: str):
     content = await scrape_article_content(url)
 
     if not content:
-        raise HTTPException(status_code=404, detail="기사 본문을 찾을 수 없거나 해당 URL에 접근할 수 없습니다.")
+        raise HTTPException(
+            status_code=404,
+            detail="기사 본문을 찾을 수 없거나 해당 URL에 접근할 수 없습니다.",
+        )
 
     return {"url": url, "content": content}

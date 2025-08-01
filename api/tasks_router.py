@@ -1,12 +1,16 @@
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from typing import Dict, List
-from services.news_service import get_candidate_articles, generate_summary_with_gemini, save_summary_to_db, process_synthesis_tasks, mark_articles_as_used, process_summary_generation_by_category
+from services.news_service import (
+    get_candidate_articles,
+    generate_summary_with_gemini,
+    save_summary_to_db,
+    process_synthesis_tasks,
+    mark_articles_as_used,
+    process_summary_generation_by_category,
+)
 from models.news_model import GeminiSummaryResponse
 
-router = APIRouter(
-    prefix="/tasks",
-    tags=["Background Tasks"]
-)
+router = APIRouter(prefix="/tasks", tags=["Background Tasks"])
 
 # @router.post(
 #     "/find-related-news",
@@ -53,6 +57,7 @@ router = APIRouter(
 #     except Exception as e:
 #         raise HTTPException(status_code=500, detail=f"작업 처리 중 오류 발생: {str(e)}")
 
+
 @router.post(
     "/generate-summary",
     summary="최신 기사 분석 및 주제별 요약 생성/저장",
@@ -75,10 +80,8 @@ async def run_generate_summary_task():
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"작업 처리 중 오류 발생: {str(e)}")
 
-@router.post(
-    "/synthesize-perspectives",
-    summary="주제별 다각적 관점 요약 생성 및 저장"
-)
+
+@router.post("/synthesize-perspectives", summary="주제별 다각적 관점 요약 생성 및 저장")
 async def run_synthesize_perspectives_task():
     """
     'READY' 상태인 모든 요약 주제에 대해, 관련 기사 본문을 모두 스크레이핑하고
@@ -89,4 +92,3 @@ async def run_synthesize_perspectives_task():
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"작업 처리 중 오류 발생: {str(e)}")
-
