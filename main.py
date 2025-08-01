@@ -6,6 +6,9 @@ from api.scrape_router import router as scrape_router
 from api.tasks_router import router as tasks_router
 # DB
 from db import connect_to_db, close_db_connection
+# 스케쥴러 라우터
+from api.news_router import router as news_router, start_news_scheduler, stop_news_scheduler
+
 
 # --- DB 라이프 스팬 ---
 @asynccontextmanager
@@ -15,15 +18,17 @@ async def lifespan(app: FastAPI):
     """
     # --- 애플리케이션 시작 시 ---
     await connect_to_db()
+    start_news_scheduler()
 
     yield  # 애플리케이션이 실행되는 시점
 
     # --- 애플리케이션 종료 시 ---
     await close_db_connection()
+    stop_news_scheduler()
 app = FastAPI(
     title="News Crawler API",
-    description="테스트.",
-    version="0.0.1",
+    description="뉴스 크롤러 api 입니다.",
+    version="0.0.2",
     lifespan=lifespan
 )
 
@@ -33,4 +38,4 @@ app.include_router(tasks_router, prefix="/api/v1")
 
 @app.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "뉴스 크롤러 API 입니다."}

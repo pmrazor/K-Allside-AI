@@ -180,7 +180,7 @@ ON CONFLICT (code) DO NOTHING;
 
 select * from media;
 
-select * from media_news;
+select * from media_news order by recent desc;
 
 -- update media_news set used = false;
 
@@ -194,7 +194,7 @@ select * from headlines;
 
 select * from headlines_topic;
 
-select * from summary order by id;
+select s.id, s.display_id, c.name, s.name, s.queue, s.created_time from summary as s, categories as c where s.c_id = c.id order by s.id;
 
 select * from summary_description;
 
