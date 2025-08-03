@@ -4,8 +4,8 @@ pipeline {
     environment {
         APP_NAME = 'fastapi-app'
         CONTAINER_NAME = 'fastapi-app'
-        HOST_PORT = '8000'
-        CONTAINER_PORT = '8000'
+        HOST_PORT = '8001'
+        CONTAINER_PORT = '8001'
         DATA_VOLUME = '/volume2/SSDDocker/KA-FAST/data'
     }
 
@@ -52,7 +52,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \\
     CMD curl -f http://localhost:8000/health || exit 1
 
 # 애플리케이션 실행
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001"]
 EOF
                     '''
 

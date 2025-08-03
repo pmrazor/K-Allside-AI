@@ -31,7 +31,7 @@ NEWS_SOURCES = [
 CATEGORIES = ["Politics", "Economy", "Society", "World"]
 
 # 서버 URL 설정
-BASE_URL = "http://localhost:8000/api/v1"
+BASE_URL = "http://localhost:8001/api/v1"
 
 
 async def call_tasks_api(endpoint: str, method: str = "POST"):
