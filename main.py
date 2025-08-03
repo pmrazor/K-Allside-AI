@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from contextlib import asynccontextmanager
+import os
 
 # 라우터
 from api.news_router import router as news_router
@@ -23,6 +24,8 @@ async def lifespan(app: FastAPI):
     """
     애플리케이션의 시작과 종료 시점에 실행될 로직을 관리합니다.
     """
+    print(f"DATABASE_URL: {os.getenv('DATABASE_URL', 'NOT SET')}")
+    print(f"GEMINI_API_KEY: {os.getenv('GEMINI_API_KEY', 'NOT SET')}")
     # --- 애플리케이션 시작 시 ---
     await connect_to_db()
     start_news_scheduler()
