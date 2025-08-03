@@ -5,5 +5,8 @@ services:
       context: .
     ports:
       - "8001:8001"
+    environment:
+      - DATABASE_URL=postgresql://<user>:<password>@<host>:<port>/viewpoint
+      - GEMINI_API_KEY=REDACTED_GOOGLE_API_KEY
     network_mode: "host"
     restart: unless-stopped
