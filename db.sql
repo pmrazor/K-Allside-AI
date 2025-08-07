@@ -180,7 +180,9 @@ ON CONFLICT (code) DO NOTHING;
 
 select * from media;
 
-select * from media_news order by recent desc;
+select * from media_news;
+
+select c.name as 카테고리, m.title, m.url from media_news as m, categories as c where m.c_id = c.id order by recent desc;
 
 -- update media_news set used = false;
 
@@ -199,6 +201,8 @@ select s.id, s.display_id, c.name, s.name, s.queue, s.created_time from summary 
 select * from summary_description;
 
 select * from summary_topic;
+
+select * from summary;
 
 select n.id, n.m_id, m.point, n.title
 from media_news as n, media as m
