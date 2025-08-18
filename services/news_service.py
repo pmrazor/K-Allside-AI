@@ -11,6 +11,7 @@ from config import settings
 # --- 카테고리 정보를 메모리에 캐싱하여 DB 조회를 최소화 ---
 _category_map_cache = {}
 
+_media_map_cache = {}
 
 async def _get_category_id_map() -> Dict[str, int]:
     """DB에서 카테고리 정보를 가져와 '이름:id' 형태의 딕셔너리로 만듭니다."""
@@ -42,6 +43,25 @@ async def _get_category_id_map() -> Dict[str, int]:
 
     print("[완료] 카테고리 맵 캐시 생성 완료.")
     return _category_map_cache
+
+async def _get_media_id_map() -> Dict[int, int]:
+    """
+    DB에서 media 정보를 가져와 'original_id:new_id' 형태의 딕셔너리로 만듭니다.
+    크롤링 시 받아오는 groupId(기존 original_id)를 새로운 SERIAL id로 매핑하기 위함입니다.
+    """
+    global _media_map_cache
+    if _media_map_cache:
+        return _media_map_cache
+
+    db_pool = get_db_pool()
+    query = "SELECT id, original_id FROM media;"
+    async with db_pool.acquire() as conn:
+        records = await conn.fetch(query)
+
+    # original_id -> new_id 매핑
+    _media_map_cache = {record["original_id"]: record["id"] for record in records}
+    print("[완료] 미디어 맵 캐시 생성 완료.")
+    return _media_map_cache
 
 
 async def _check_minimum_article_requirement(connection, category_id: int) -> bool:
@@ -103,30 +123,41 @@ async def save_articles_to_db(articles: List[dict], category_id: int):
     if not articles or not category_id:
         return
 
+    # === 수정된 부분: media 맵 사용 ===
+    media_map = await _get_media_id_map()
+
     db_pool = get_db_pool()
-    records_to_insert = [
-        (
-            int(art.get("groupId")),
+    records_to_insert = []
+
+    for art in articles:
+        original_group_id = int(art.get("groupId"))
+        # original_id를 새로운 SERIAL id로 매핑
+        new_media_id = media_map.get(original_group_id)
+
+        if new_media_id is None:
+            print(f"[경고] groupId {original_group_id}에 해당하는 media를 찾을 수 없어 건너뜁니다.")
+            continue
+
+        records_to_insert.append((
+            new_media_id,  # 새로운 SERIAL id 사용
             int(art.get("articleId")),
             category_id,  # c_id 추가
             art.get("title"),
             art.get("linkUrl"),
             art.get("imageUrl"),
             int(art.get("serviceTimeForMoreApi")),
-        )
-        for art in articles
-    ]
+        ))
 
-    # INSERT 쿼리에 c_id 추가
-    insert_query = """
-                   INSERT INTO media_news (m_id, o_id, c_id, title, url, image_url, recent)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7) \
-                   ON CONFLICT (m_id, o_id) DO NOTHING; \
-                   """
+    if records_to_insert:
+        # INSERT 쿼리에 c_id 추가
+        insert_query = """
+                       INSERT INTO media_news (m_id, o_id, c_id, title, url, image_url, recent)
+                       VALUES ($1, $2, $3, $4, $5, $6, $7) \
+                       ON CONFLICT (m_id, o_id) DO NOTHING; \
+                       """
 
-    async with db_pool.acquire() as connection:
-        await connection.executemany(insert_query, records_to_insert)
-
+        async with db_pool.acquire() as connection:
+            await connection.executemany(insert_query, records_to_insert)
 
 async def fetch_and_save_naver_news(
     code: str, part: str, before: Optional[str] = None
